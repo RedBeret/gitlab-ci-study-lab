@@ -1,0 +1,155 @@
+stages:
+  - validate
+  - render
+  - deploy
+  - verify
+  - rollback
+
+default:
+  image: python:3.12-slim
+  before_script:
+    - python -m pip install --upgrade pip
+    - python -m pip install -e ".[dev]"
+    - mkdir -p artifacts/rendered artifacts/backups artifacts/junit artifacts/deploy-summary artifacts/package .runtime/simulator
+  cache:
+    key: pip-cache
+    paths:
+      - .cache/pip
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+    PYTHONPATH: "$CI_PROJECT_DIR/src"
+    PYTHONUNBUFFERED: "1"
+    INTENT_PATH: "data/intents/edge-a1.yml"
+    RENDERED_CONFIG_PATH: "artifacts/rendered/edge-a1.cfg"
+    SIMULATOR_BASE_URL: "http://127.0.0.1:8080"
+    BACKUP_DIR: "artifacts/backups"
+
+.start_simulator: &start_simulator |
+  python -m gitlab_pipeline_study_lab.simulator_server serve --host 127.0.0.1 --port 8080 --data-dir .runtime/simulator > artifacts/deploy-summary/simulator.log 2>&1 &
+  echo $! > .runtime/simulator/simulator.pid
+  python -m gitlab_pipeline_study_lab.cli health-check --base-url "$SIMULATOR_BASE_URL" --attempts 12 --initial-delay 0.5 --summary artifacts/deploy-summary/health-check.json
+
+.stop_simulator: &stop_simulator |
+  if [ -f .runtime/simulator/simulator.pid ]; then
+    kill "$(cat .runtime/simulator/simulator.pid)" || true
+  fi
+
+yaml_lint:
+  stage: validate
+  script:
+    - yamllint .
+    - python -m gitlab_pipeline_study_lab.cli validate-intent --intent "$INTENT_PATH" --summary artifacts/deploy-summary/validate-summary.json
+  artifacts:
+    when: always
+    paths:
+      - artifacts/deploy-summary/validate-summary.json
+
+python_lint:
+  stage: validate
+  script:
+    - ruff check src tests
+
+ansible_syntax_check:
+  stage: validate
+  script:
+    - ansible-playbook --syntax-check -i ansible/inventory.yml ansible/playbooks/deploy.yml
+    - ansible-playbook --syntax-check -i ansible/inventory.yml ansible/playbooks/rollback.yml
+
+render_intended_config:
+  stage: render
+  script:
+    - python -m gitlab_pipeline_study_lab.cli render-config --intent "$INTENT_PATH" --output "$RENDERED_CONFIG_PATH" --summary artifacts/deploy-summary/render-summary.json
+  artifacts:
+    paths:
+      - artifacts/rendered/
+      - artifacts/deploy-summary/render-summary.json
+
+simulator_health_check:
+  stage: deploy
+  needs:
+    - render_intended_config
+  script:
+    - *start_simulator
+  after_script:
+    - *stop_simulator
+  artifacts:
+    paths:
+      - .runtime/simulator/
+      - artifacts/deploy-summary/health-check.json
+      - artifacts/deploy-summary/simulator.log
+
+deploy_to_simulator:
+  stage: deploy
+  needs:
+    - render_intended_config
+    - simulator_health_check
+  script:
+    - *start_simulator
+    - ansible-playbook -i ansible/inventory.yml ansible/playbooks/deploy.yml -e "rendered_config_path=$RENDERED_CONFIG_PATH" -e "backup_dir=$BACKUP_DIR" -e "deploy_summary_path=artifacts/deploy-summary/deploy-summary.json" -e "simulator_base_url=$SIMULATOR_BASE_URL"
+  after_script:
+    - *stop_simulator
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+      allow_failure: false
+    - when: on_success
+  artifacts:
+    when: always
+    paths:
+      - artifacts/rendered/
+      - artifacts/backups/
+      - artifacts/deploy-summary/deploy-summary.json
+      - artifacts/deploy-summary/simulator.log
+      - .runtime/simulator/
+
+post_deploy_assertions:
+  stage: verify
+  needs:
+    - deploy_to_simulator
+  script:
+    - *start_simulator
+    - USE_EXTERNAL_SIMULATOR=1 SIMULATOR_BASE_URL="$SIMULATOR_BASE_URL" RENDERED_CONFIG_PATH="$RENDERED_CONFIG_PATH" pytest tests/test_integration.py --junitxml=artifacts/junit/integration.xml -q
+    - python -m gitlab_pipeline_study_lab.cli verify-deployment --base-url "$SIMULATOR_BASE_URL" --hostname edge-a1 --rendered-config "$RENDERED_CONFIG_PATH" --summary artifacts/deploy-summary/verify-summary.json
+  after_script:
+    - *stop_simulator
+  artifacts:
+    when: always
+    reports:
+      junit: artifacts/junit/integration.xml
+    paths:
+      - artifacts/junit/integration.xml
+      - artifacts/deploy-summary/verify-summary.json
+      - .runtime/simulator/
+
+package_artifacts:
+  stage: verify
+  needs:
+    - render_intended_config
+    - deploy_to_simulator
+    - post_deploy_assertions
+  script:
+    - python -m gitlab_pipeline_study_lab.cli package-artifacts --source artifacts --output artifacts/package/gitlab-pipeline-study-lab-artifacts.zip
+  artifacts:
+    when: always
+    paths:
+      - artifacts/package/gitlab-pipeline-study-lab-artifacts.zip
+      - artifacts/rendered/
+      - artifacts/backups/
+      - artifacts/deploy-summary/
+      - artifacts/junit/
+
+rollback_simulator:
+  stage: rollback
+  needs:
+    - deploy_to_simulator
+  script:
+    - *start_simulator
+    - ansible-playbook -i ansible/inventory.yml ansible/playbooks/rollback.yml -e "rollback_summary_path=artifacts/deploy-summary/rollback-summary.json" -e "simulator_base_url=$SIMULATOR_BASE_URL"
+  after_script:
+    - *stop_simulator
+  when: manual
+  artifacts:
+    when: always
+    paths:
+      - artifacts/deploy-summary/rollback-summary.json
+      - .runtime/simulator/

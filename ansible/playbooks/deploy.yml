@@ -1,0 +1,74 @@
+- name: Deploy intended config to the synthetic simulator
+  hosts: lab_targets
+  gather_facts: false
+  vars:
+    rendered_config_path: "{{ rendered_config_path | default('artifacts/rendered/edge-a1.cfg') }}"
+    backup_dir: "{{ backup_dir | default('artifacts/backups') }}"
+    deploy_summary_path: "{{ deploy_summary_path | default('artifacts/deploy-summary/deploy-summary.json') }}"
+    effective_simulator_base_url: "{{ simulator_base_url | default(hostvars[inventory_hostname].simulator_base_url) }}"
+  tasks:
+    - name: Ensure artifact directories exist
+      delegate_to: localhost
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ backup_dir }}"
+        - "{{ deploy_summary_path | dirname }}"
+
+    - name: Read rendered config
+      delegate_to: localhost
+      slurp:
+        src: "{{ rendered_config_path }}"
+      register: rendered_config_file
+
+    - name: Fetch current simulator state
+      delegate_to: localhost
+      uri:
+        url: "{{ effective_simulator_base_url }}/devices/{{ inventory_hostname }}"
+        method: GET
+        status_code:
+          - 200
+          - 404
+        return_content: true
+        timeout: 5
+      register: current_state
+      retries: 3
+      delay: 2
+      until: current_state.status in [200, 404]
+      changed_when: false
+
+    - name: Persist synthetic backup
+      delegate_to: localhost
+      copy:
+        content: "{{ (current_state.json | default({'status': 'not-found'})) | to_nice_json }}"
+        dest: "{{ backup_dir }}/{{ inventory_hostname }}-predeploy.json"
+        mode: "0644"
+
+    - name: Apply rendered config to simulator
+      delegate_to: localhost
+      uri:
+        url: "{{ effective_simulator_base_url }}/devices/{{ inventory_hostname }}/deploy"
+        method: POST
+        body_format: json
+        body:
+          rendered_config: "{{ rendered_config_file.content | b64decode }}"
+          serial: "{{ serial }}"
+          mgmt_ip: "{{ ansible_host }}"
+          operator: ops.engineer
+        status_code: 200
+        return_content: true
+        timeout: 10
+      register: deploy_result
+      retries: 3
+      delay: 2
+      until: deploy_result.status == 200
+
+    - name: Write deploy summary artifact
+      delegate_to: localhost
+      copy:
+        content: "{{ deploy_result.json | to_nice_json }}"
+        dest: "{{ deploy_summary_path }}"
+        mode: "0644"
+

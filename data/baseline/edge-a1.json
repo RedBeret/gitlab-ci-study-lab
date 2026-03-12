@@ -1,0 +1,10 @@
+{
+  "hostname": "edge-a1",
+  "rendered_config": "hostname edge-a1\nbanner motd ^\nSynthetic baseline configuration only.\n^\ninterface Loopback0\n description baseline placeholder\n ip address 192.0.2.10/32\n!\n",
+  "serial": "LABSN0001",
+  "mgmt_ip": "198.51.100.10",
+  "operator": "lab.bootstrap",
+  "generation": 0,
+  "baseline": true
+}
+

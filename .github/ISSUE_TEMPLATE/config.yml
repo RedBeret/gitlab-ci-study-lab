@@ -1,0 +1,9 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Study guide
+    url: https://github.com/RedBeret/gitlab-pipeline-study-lab/blob/main/docs/study-guide.md
+    about: Start here if you are learning the repo workflow.
+  - name: Runbook
+    url: https://github.com/RedBeret/gitlab-pipeline-study-lab/blob/main/docs/runbook.md
+    about: Use the runbook for reset, verify, and rollback steps.
+

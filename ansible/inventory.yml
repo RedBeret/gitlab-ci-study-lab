@@ -1,0 +1,11 @@
+all:
+  children:
+    lab_targets:
+      hosts:
+        edge-a1:
+          ansible_connection: local
+          ansible_host: 198.51.100.10
+          serial: LABSN0001
+          simulator_base_url: http://cli-device-sim:8080
+          site_code: study-lab-a
+

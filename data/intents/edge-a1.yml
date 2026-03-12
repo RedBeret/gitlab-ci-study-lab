@@ -1,0 +1,20 @@
+device:
+  hostname: edge-a1
+  mgmt_ip: 198.51.100.10
+  serial: LABSN0001
+  platform: synthetic-ios
+  owner: ops.engineer
+interfaces:
+  - name: Loopback0
+    description: synthetic study loopback
+    ipv4_cidr: 192.0.2.10/32
+  - name: GigabitEthernet0/1
+    description: lab uplink
+    ipv4_cidr: 203.0.113.10/24
+services:
+  banner: Authorized synthetic lab access only.
+  ntp_servers:
+    - 192.0.2.123
+  dns_servers:
+    - 198.51.100.53
+

@@ -1,0 +1,37 @@
+- name: Roll back the synthetic simulator to the latest backup
+  hosts: lab_targets
+  gather_facts: false
+  vars:
+    rollback_summary_path: "{{ rollback_summary_path | default('artifacts/deploy-summary/rollback-summary.json') }}"
+    effective_simulator_base_url: "{{ simulator_base_url | default(hostvars[inventory_hostname].simulator_base_url) }}"
+  tasks:
+    - name: Ensure rollback summary directory exists
+      delegate_to: localhost
+      file:
+        path: "{{ rollback_summary_path | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Roll back the latest backup
+      delegate_to: localhost
+      uri:
+        url: "{{ effective_simulator_base_url }}/devices/{{ inventory_hostname }}/rollback"
+        method: POST
+        body_format: json
+        body:
+          operator: ops.engineer
+        status_code: 200
+        return_content: true
+        timeout: 10
+      register: rollback_result
+      retries: 3
+      delay: 2
+      until: rollback_result.status == 200
+
+    - name: Write rollback summary artifact
+      delegate_to: localhost
+      copy:
+        content: "{{ rollback_result.json | to_nice_json }}"
+        dest: "{{ rollback_summary_path }}"
+        mode: "0644"
+

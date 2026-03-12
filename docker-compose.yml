@@ -1,0 +1,57 @@
+services:
+  cli-device-sim:
+    build:
+      context: .
+      dockerfile: docker/controller.Dockerfile
+    command:
+      - python
+      - -m
+      - gitlab_pipeline_study_lab.simulator_server
+      - serve
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --data-dir
+      - /workspace/.runtime/simulator
+    environment:
+      PYTHONPATH: /workspace/src
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -m
+        - gitlab_pipeline_study_lab.cli
+        - health-check
+        - --base-url
+        - http://127.0.0.1:8080
+        - --attempts
+        - "1"
+        - --initial-delay
+        - "0.1"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./:/workspace
+    working_dir: /workspace
+
+  controller:
+    build:
+      context: .
+      dockerfile: docker/controller.Dockerfile
+    command:
+      - sleep
+      - infinity
+    depends_on:
+      cli-device-sim:
+        condition: service_healthy
+    environment:
+      PYTHONPATH: /workspace/src
+      SIMULATOR_BASE_URL: http://cli-device-sim:8080
+    volumes:
+      - ./:/workspace
+    working_dir: /workspace
+
