@@ -197,3 +197,4 @@ If you want to improve the lab, open an issue or a pull request. Keep it Windows
 This project is released under the [MIT License](LICENSE).
 # gitlab-ci-study-lab
 # gitlab-ci-study-lab
+# gitlab-ci-study-lab
